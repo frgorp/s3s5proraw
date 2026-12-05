@@ -13,6 +13,13 @@ Lightweight, cross-platform Fujifilm SuperCCD HR / SR / EXR & Bayer `.RAF` RAW c
 - Headless **CLI tool** (`s3s5proraw-cli`, no GUI dependency) for scripted & batch conversion.
 - 8/16-bit TIFF, 8/16-bit PSD, and JPEG (with EXIF APP1) export.
 
+## Binary Sizes (Stripped Release Builds)
+
+| Binary | Linux x86-64 | Windows x64 (Standalone, zero external DLLs) |
+|---|---|---|
+| `s3s5proraw` (FLTK GUI) | ~1.6 MB | ~2.1 MB |
+| `s3s5proraw-cli` (Headless CLI) | ~367 KB | ~1.4 MB (static `libstdc++` + `winpthread` + `libjpeg`) |
+
 ## CLI Examples
 ```bash
 # Inspect camera, SR sensor status, and EXIF metadata
