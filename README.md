@@ -1,6 +1,8 @@
 # s3s5proraw
 
-Lightweight, cross-platform Fujifilm SuperCCD HR / SR / EXR & Bayer `.RAF` RAW converter written in C++17 with an FLTK 1.4 GUI.
+Lightweight, cross-platform Fujifilm SuperCCD HR / SR / EXR & Bayer `.RAF` RAW converter written in C++17 with an FLTK 1.4 GUI and headless CLI.
+
+![s3s5proraw GUI](docs/screenshot.png)
 
 ## Features
 - Native Fujifilm `.RAF` decoding for 24 FinePix camera models, including **FinePix S3 Pro** and **FinePix S5 Pro** dual-sensor SuperCCD SR (S + R frames) and F700 / F710 / S20 Pro row-interleaved SR.
