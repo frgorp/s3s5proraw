@@ -1,0 +1,27 @@
+# Build directories & compiled binaries
+build-linux/
+build-win64/
+build/
+*.exe
+*.o
+*.obj
+*.a
+*.so
+*.dll
+
+# Third-party dependencies (download/build FLTK 1.4.2 separately)
+third_party/
+
+# Local legacy / reference artifacts
+RECOVERY_NOTES.md
+src/*.h
+src/*.cpp
+src/*.rc
+src/CMakeLists.txt
+src/res/
+
+# Editor / OS temp files
+.DS_Store
+Thumbs.db
+*.swp
+*~

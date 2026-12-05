@@ -1,0 +1,40 @@
+PROPRIETARY / RESTRICTED LICENSE — ALL RIGHTS RESERVED
+
+Copyright (c) 2026 frgorp
+
+NOTICE OF ORIGIN
+This repository contains software developed through reverse engineering of a
+legacy binary for interoperability, preservation, and cross-platform support.
+
+RESTRICTED TERMS OF USE
+1. Personal & Educational Use Only:
+   You may view, compile, and run this source code strictly for personal,
+   non-commercial, archival, interoperability, or educational purposes.
+
+2. No Redistribution:
+   You may not copy, distribute, sublicense, sell, publish, or otherwise
+   make available this source code, modified versions, or compiled binaries
+   to any third party without prior express written permission.
+
+3. No Commercial Use:
+   Any commercial use, including integration into commercial products,
+   services, or workflows, is strictly prohibited.
+
+4. No Derivative Works for Distribution:
+   You may modify the code locally for your own personal use, but you may
+   not distribute derivative works or remove this license notice.
+
+5. Third-Party Components:
+   This project links against FLTK 1.4.x (including its bundled libjpeg),
+   which is separately licensed under the GNU Library General Public
+   License (LGPL) Version 2 with the FLTK Static Linking Exception. Those
+   third-party libraries remain governed by their respective licenses.
+
+6. Disclaimer of Warranty & Limitation of Liability:
+   THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
