@@ -1,4 +1,4 @@
-// s3s5proraw_cli.cpp : Cross-platform headless CLI for Fujifilm SuperCCD / Bayer .RAF conversion
+// s3s5proraw_cli.cpp : Cross-platform headless CLI for Fujifilm FinePix S3 Pro / S5 Pro .RAF conversion
 #include "../core/RawEngine.h"
 
 #include <algorithm>
@@ -115,7 +115,7 @@ static std::string DefaultOutputPath(const std::string& inPath,
 
 static void PrintUsage(const char* prog) {
     std::cout
-        << "s3s5proraw-cli - Headless Fujifilm SuperCCD HR/SR/EXR & Bayer RAW Converter\n\n"
+        << "s3s5proraw-cli - Headless Fujifilm FinePix S3 Pro / S5 Pro SuperCCD SR RAW Converter\n\n"
         << "Usage:\n"
         << "  " << prog << " [options] <input.raf> [input2.raf ...]\n\n"
         << "Output options:\n"

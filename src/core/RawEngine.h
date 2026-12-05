@@ -1,4 +1,4 @@
-// RawEngine.h : Cross-platform Fujifilm SuperCCD / EXR / Bayer RAW engine & writers
+// RawEngine.h : Cross-platform Fujifilm FinePix S3 Pro / S5 Pro SuperCCD SR RAW engine & writers
 #pragma once
 
 #include "ExifParser.h"
@@ -13,20 +13,8 @@ namespace s3s5proraw {
 
 enum CameraModel {
     CAM_UNKNOWN = 0,
-    CAM_S2PRO, CAM_S3PRO, CAM_S5PRO,
-    CAM_F700, CAM_F710, CAM_S20PRO,
-    CAM_S5000, CAM_S5100, CAM_S5200, CAM_S5500, CAM_S5600,
-    CAM_E550, CAM_F810, CAM_IS1, CAM_E900,
-    CAM_S9000, CAM_S9100, CAM_S9500, CAM_S9600,
-    CAM_S6000, CAM_S6500, CAM_S7000,
-    CAM_S100FS, CAM_S200EXR,
-};
-
-enum SensorType {
-    SENSOR_SUPERCCD_HR  = 0,  // W x H grid of (R/B, G) pairs
-    SENSOR_SUPERCCD_SR  = 1,  // Dual S-frame + R-frame of (R/B, G) pairs
-    SENSOR_SUPERCCD_EXR = 2,  // SuperCCD EXR
-    SENSOR_BAYER        = 3,  // Standard 2D Bayer CFA (S5100/S5500 or modern Fuji RAF)
+    CAM_S3PRO,
+    CAM_S5PRO,
 };
 
 enum OutputFormat {
@@ -150,7 +138,7 @@ public:
     const std::string& CameraName() const { return m_cameraName; }
     const std::string& FilePath() const { return m_filePath; }
     const std::string& Diagnostics() const { return m_diagInfo; }
-    SensorType GetSensorType() const { return m_sensorType; }
+    CameraModel GetCameraModel() const { return m_cameraModel; }
     int RawWidth() const { return m_rawWidth; }
     int RawHeight() const { return m_rawHeight; }
     double LastDevelopSeconds() const { return m_lastDevelopSec; }
@@ -160,15 +148,11 @@ public:
 
 private:
     void Notify(const char* stage, int pct);
-    void DetectCameraModel(const char* modelName, uint32_t cfaLen);
+    void DetectCameraModel(const char* modelName, const char* idCode);
     void ParseRafMetadata(const uint8_t* meta, size_t metaLen);
-    bool ParseTiffCfaHeader(const uint8_t* cfa, size_t cfaLen,
-                            uint32_t& outDataOff, uint32_t& outDataLen,
-                            int& outW, int& outH, int& outBps, int& outBlack);
-    bool UnpackAndDemosaicSuperCCD(const uint8_t* rawS, size_t availBytesFromS,
-                                   const uint8_t* rawR, size_t availBytesR,
-                                   bool synthRFromS);
-    bool UnpackAndDemosaicBayer(const uint8_t* raw, size_t rawLen, int w, int h, int bps, int black);
+    bool UnpackAndDemosaicSR(const uint8_t* rawS, size_t availBytesFromS,
+                             const uint8_t* rawR, size_t availBytesR,
+                             bool synthRFromS);
     void InterpolateSuperCCDFrame(std::vector<uint16_t>& rgb, int w, int h, uint16_t black, uint16_t maxVal);
     void BuildPowTable();
     void BuildSRLuts();
@@ -177,25 +161,18 @@ private:
                                const CropRect* crop) const;
 
     CameraModel m_cameraModel = CAM_UNKNOWN;
-    SensorType  m_sensorType  = SENSOR_SUPERCCD_HR;
     std::string m_cameraName;
     std::string m_filePath;
     std::string m_diagInfo;
-    float       m_cropFactor = 1.0f;
 
-    // Sensor geometry fields
-    int         m_rawWidth = 0;         // SuperCCD grid width (or Bayer full width)
-    int         m_rawHeight = 0;        // SuperCCD grid height (or Bayer full height)
-    int         m_tag0100W = 0;         // Raw tag 0x0100 width
-    int         m_tag0100H = 0;         // Raw tag 0x0100 height
-    int         m_leftMargin = 0;       // Optical black / border margins
+    // FinePix S3 Pro / S5 Pro SuperCCD SR sensor geometry (2176x1444 stride, 2142x1440 active)
+    int         m_rawWidth = 0;
+    int         m_rawHeight = 0;
+    int         m_leftMargin = 0;
     int         m_rightMargin = 0;
     int         m_topMargin = 0;
     int         m_bottomMargin = 0;
-    bool        m_interleaved = false;    // true when tag0100W == 2 * m_rawWidth (or S2Pro/S3Pro/S5Pro)
-    bool        m_srFrameSeq = false;     // S3Pro/S5Pro (full S frame then full R frame, interleaved)
-    bool        m_srRowInterleaved = false; // F700/F710/S20Pro (4 sub-rows per row: S_RB, R_RB, S_G, R_G)
-    uint16_t    m_sensorMaxVal = 16384;   // 0x4000 (14-bit) or 0x1000 (12-bit)
+    uint16_t    m_sensorMaxVal = 0x4000;
     uint16_t    m_defaultBlack = 64;
 
     float       m_rafWB[12][3] = {};

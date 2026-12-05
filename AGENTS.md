@@ -11,7 +11,7 @@ This document captures the technical architecture, Fujifilm `.RAF` sensor invari
 | `CMakeLists.txt` | Top-level CMake build defining `s3s5proraw_core`, `s3s5proraw` (FLTK GUI), `s3s5proraw-cli` (headless CLI), and `s3s5proraw_test` (host unit tests). |
 | `cmake/mingw-w64-x86_64.cmake` | MinGW-w64 cross-compilation toolchain file for standalone Windows x64 binaries. |
 | `src/core/ExifParser.h`, `ExifParser.cpp` | Portable C++17 EXIF / TIFF IFD & Fujifilm MakerNote parser and digest formatter. |
-| `src/core/RawEngine.h`, `RawEngine.cpp` | Portable C++17 `.RAF` loader, 24 FinePix camera profiles, SuperCCD HR/SR/EXR & Bayer demosaicing, 7 SR blend modes, preset I/O, and TIFF/PSD/JPEG writers. |
+| `src/core/RawEngine.h`, `RawEngine.cpp` | Portable C++17 FinePix S3 Pro / S5 Pro `.RAF` loader, SuperCCD SR unpacking & G-guided demosaicing, 7 SR blend modes, preset I/O, and TIFF/PSD/JPEG writers. |
 | `src/fltk/s3s5proraw_fltk.cpp` | Cross-platform FLTK 1.4 GUI (preview canvas, histogram, 4x magnifier, WB/Tone/SR/EXIF tabs, batch convert). |
 | `src/fltk/s3s5proraw_win.rc` | Windows PE version resource for `s3s5proraw.exe`. |
 | `src/cli/s3s5proraw_cli.cpp` | Headless CLI (`s3s5proraw-cli`) linking only `s3s5proraw_core` (zero FLTK GUI dependency). |
@@ -35,22 +35,19 @@ These details are non-obvious and easy to regress when modifying `RawEngine.cpp`
 - `0x80 / 0x84`: Optional secondary CFA (R-frame) offset / length
 
 ### 2.2 S3 Pro / S5 Pro Dual-Frame SR Handling
-- **`hdr->cfaLength` quirk**: On FinePix S5 Pro RAF files, `hdr->cfaLength` (`0x68`) frequently records **only** the S-frame size (`2176 * 1444 * 4 = 12,568,576` bytes), while the R-frame immediately follows in the file (or is referenced at `0x80`/`0x84`). Always pass `availFromCfa = buf.size() - cfaOff` into `UnpackAndDemosaicSuperCCD()` — **never** truncate to `hdr->cfaLength`.
+- **`hdr->cfaLength` quirk**: On FinePix S5 Pro RAF files, `hdr->cfaLength` (`0x68`) frequently records **only** the S-frame size (`2176 * 1444 * 4 = 12,568,576` bytes), while the R-frame immediately follows in the file (or is referenced at `0x80`/`0x84`). Always pass `availFromCfa = buf.size() - cfaOff` into `UnpackAndDemosaicSR()` — **never** truncate to `hdr->cfaLength`.
 - **Short R-frame height**: The R-frame may omit the trailing `bottomSkip` rows, so R-frame presence checks require only `strideW * (topSkip + activeH) * 4` bytes (`minRFrameBytes`).
 - **S5 Pro 100% DR fallback**: When `id == "2101"`, `cfa2Len == 0`, and the file holds only a single frame, synthesize `R = S >> 4`.
 
 ### 2.3 Optical-Black Margins & Edge Interpolation
-- Every camera entry in `DetectCameraModel()` (`CamSpec::width`, `CamSpec::fixedHeight`) specifies the **full sensor stride** *including* optical-black margins. Active image dimensions are always **subtracted**:
-  - `activeW = strideW - leftSkip - rightSkip` (e.g., S5 Pro: `2176 - 16 - 18 = 2142`; F700: `1472 - 16 - 16 = 1440`)
-  - `activeH = totalH - topSkip - bottomSkip` (e.g., S5 Pro: `1444 - 2 - 2 = 1440`)
+- Both FinePix S3 Pro and S5 Pro share the same 14-bit SuperCCD SR sensor stride `2176×1444`, with optical-black margins `left=16, right=18, top=2, bottom=2` (`defaultBlack = 64` for S3 Pro, `220` for S5 Pro). Active image dimensions are always **subtracted**:
+  - `activeW = 2176 - 16 - 18 = 2142`
+  - `activeH = 1444 - 2 - 2 = 1440`
 - Black level is measured from the skipped left margin (`bx = 2 .. leftSkip - 3`), with fallback to `min` / `defaultBlack`.
 - Border pixels in `InterpolateSuperCCDFrame()` **must** average only in-bounds orthogonal neighbors. Clamping out-of-bounds coordinates back to `(x, y)` reads the wrong color channel on the 1px border and produces a visible pink/magenta frame when WB gains are applied.
 
-### 2.4 SuperCCD Pixel Layout & Checkerboard Polarity
-- Each SuperCCD site `(x, y)` stores a 16-bit little-endian `(R/B, G)` pair:
-  - **Interleaved** (`2 * strideW` uint16/row): used when `tag0100W == 2 * m_rawWidth`, or on S2Pro/S3Pro/S5Pro.
-  - **Row-pair**: full `R/B` row followed by full `G` row.
-  - **Row-interleaved SR** (F700/F710/S20Pro): 4 sub-rows per output row (`S_RB`, `R_RB`, `S_G`, `R_G`).
+### 2.4 SuperCCD SR Pixel Layout & Checkerboard Polarity
+- Each frame (S-frame, then R-frame) stores `2176×1444` interleaved 16-bit little-endian `(R/B, G)` pairs (`4` bytes/pixel, `12,568,576` bytes/frame).
 - **Color polarity**:
   - Every `(x, y)` has a true `G` sample (`channel 1`).
   - `((x + y) & 1) == 0` has true `R` (`channel 0`) and interpolates `B` (`channel 2`).
@@ -78,7 +75,7 @@ Interactive preview development on an S5 Pro dual-frame image (`2142×1440`, `SR
    - WB gains use 16.12 fixed-point integer math (`wrFix` clamped `<= 15.99 * 4096` so `uint32_t` multiplication cannot overflow).
    - `RunParallelRows()` fans out horizontal bands across up to 8 `std::thread` workers (main thread executes the final band; single-threaded for small images `< 200,000` pixels).
 4. **Demosaicing & UI Optimizations**:
-   - `InterpolateSuperCCDFrame()` and `UnpackAndDemosaicBayer()` normalize via a 65,536-entry `normLut` and split interior loops (branch-free, constant divisor) from border handlers.
+   - `InterpolateSuperCCDFrame()` normalizes via a 65,536-entry `normLut` and splits interior loops (branch-free, constant divisor) from border handlers.
    - `PreviewCanvas::draw()` caches horizontal source byte-offset arrays (`m_x0Off`, `m_xMOff`) per resize to eliminate integer divisions in the downscale loop.
    - `MagnifierWidget::draw()` reuses a persistent `m_patchBuf`.
    - `chSRMode` escapes `/` as `\/` when calling `Fl_Choice::add()` so formulas containing `1/g` do not create FLTK submenus.
@@ -133,10 +130,9 @@ x86_64-w64-mingw32-strip --strip-unneeded build-win64/s3s5proraw.exe build-win64
    ./build-linux/s3s5proraw_test
    ```
    Expected invariants:
-   - Neutral gray card RGB = `(135, 135, 135)` (tolerance `<= 2` across R/G/B)
-   - F700 SR: active area `1440×1084`, edge matches interior, `S-only=204`, `R-only=98`, `Simple=186`
-   - S5 Pro SR: active area `2142×1440` even when `hdr->cfaLength` is S-frame-only, `S-only=214`, `R-only=99`, all 7 SR modes + 90° rotations pass, `SR_TYPE1` develop `~4–8 ms`
-   - Valid TIFF, PSD, and JPEG magic headers exported
+   - S3 Pro neutral gray card: active area `2142×1440`, RGB = `(135, 135, 135)` (tolerance `<= 2` across R/G/B), edge matches interior, valid TIFF/PSD/JPEG export
+   - S5 Pro SR: active area `2142×1440` even when `hdr->cfaLength` is S-frame-only, `S-only=214`, `R-only=99`, all 7 SR modes + 90° rotations + 100% DR R-synthesis pass, `SR_TYPE1` develop `~4–8 ms`
+   - Non-S3/S5 Pro `.RAF` files are cleanly rejected with an error message
 2. **Verify standalone Windows DLL imports**:
    ```bash
    x86_64-w64-mingw32-objdump -p build-win64/s3s5proraw.exe | grep "DLL Name:"

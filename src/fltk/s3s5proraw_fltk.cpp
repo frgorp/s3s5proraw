@@ -729,7 +729,7 @@ int main(int argc, char** argv) {
 
     const int W = 1120, H = 740;
     const int menuH = 26, statusH = 24, sideW = 300;
-    st.win = new Fl_Double_Window(W, H, "s3s5proraw (Fujifilm SuperCCD RAW Converter)");
+    st.win = new Fl_Double_Window(W, H, "s3s5proraw (FinePix S3 Pro / S5 Pro RAW Converter)");
     st.win->size_range(860, 580);
 
     // Menu bar
@@ -850,9 +850,9 @@ int main(int argc, char** argv) {
     st.menu->add("&Help/&About s3s5proraw...", 0, [](Fl_Widget*, void*) {
         fl_message(
             "s3s5proraw (Cross-Platform FLTK 1.4)\n\n"
-            "Fujifilm SuperCCD HR / SR / EXR RAW Converter\n"
-            "Supports 24 FinePix models (including S3 Pro / S5 Pro dual-sensor SR),\n"
-            "EXIF + Fuji MakerNotes, 7 SR blend modes, and 8/16-bit TIFF, PSD & JPEG export.");
+            "Fujifilm FinePix S3 Pro / S5 Pro SuperCCD SR RAW Converter\n"
+            "Supports dual-sensor S+R frames, EXIF + Fuji MakerNotes,\n"
+            "7 SR blend modes, and 8/16-bit TIFF, PSD & JPEG export.");
     }, nullptr);
 
     // Main Preview Canvas (left/center, resizable)

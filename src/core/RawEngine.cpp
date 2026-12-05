@@ -1,4 +1,4 @@
-// RawEngine.cpp : Cross-platform Fujifilm SuperCCD / EXR / Bayer RAW engine & writers
+// RawEngine.cpp : Cross-platform Fujifilm FinePix S3 Pro / S5 Pro SuperCCD SR RAW engine & writers
 #include "RawEngine.h"
 
 #include <algorithm>
@@ -80,11 +80,6 @@ static inline uint16_t ReadU16LE(const uint8_t* p) {
 
 static inline uint16_t ReadU16BE(const uint8_t* p) {
     return static_cast<uint16_t>((p[0] << 8) | p[1]);
-}
-
-static inline uint32_t ReadU32LE(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
 }
 
 static inline uint32_t ReadU32BE(const uint8_t* p) {
@@ -182,108 +177,40 @@ void RawEngine::Notify(const char* stage, int pct) {
     if (m_progressCb) m_progressCb(stage, pct);
 }
 
-// Camera profiles & optical-black margins for Fujifilm FinePix SuperCCD / Bayer sensors
-void RawEngine::DetectCameraModel(const char* pszModel, uint32_t cfaLen) {
-    struct CamSpec {
-        const char* name;
-        CameraModel model;
-        SensorType  sensor;
-        float       cropFactor;
-        int         width;        // Full sensor stride width (includes left+right margins)
-        int         fixedHeight;  // Full sensor height (includes top+bottom margins), 0 => derive
-        uint16_t    maxVal;       // 0x4000 (14-bit) or 0x1000 (12-bit)
-        uint16_t    blackLvl;
-        int         leftSkip, rightSkip, topSkip, bottomSkip;
-        bool        forceInterleaved;
-        bool        srFrameSeq;
-        bool        srRowInterleaved;
-    };
-
-    static const CamSpec kCameras[] = {
-        // S7000, E550, F810 (0x800 = 2048, no extra margins)
-        { "FinePix S7000",   CAM_S7000,   SENSOR_SUPERCCD_HR,  4.5000f,   2048,    0, 0x4000,  64,  0,  0,  0,  0, false, false, false },
-        { "FinePix E550",    CAM_E550,    SENSOR_SUPERCCD_HR,  4.5000f,   2048,    0, 0x4000,  64,  0,  0,  0,  0, false, false, false },
-        { "FinePix F810",    CAM_F810,    SENSOR_SUPERCCD_HR,  4.5000f,   2048,    0, 0x4000,  64,  0,  0,  0,  0, false, false, false },
-        // S6000 / S6500 (0x840 = 2112, left=32 right=32)
-        { "FinePix S6000",   CAM_S6000,   SENSOR_SUPERCCD_HR,  4.5000f,   2112,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "FinePix S6500",   CAM_S6500,   SENSOR_SUPERCCD_HR,  4.5000f,   2112,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        // S9000 / S9100 / S9500 / S9600 / E900 / IS-1 (0x9d0 = 2512, left=32 right=32)
-        { "FinePix S9000",   CAM_S9000,   SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "FinePix S9100",   CAM_S9100,   SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "FinePix S9500",   CAM_S9500,   SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "FinePix S9600",   CAM_S9600,   SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "FinePix E900",    CAM_E900,    SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        { "IS-1",            CAM_IS1,     SENSOR_SUPERCCD_HR,  4.5000f,   2512,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        // S5200 / S5600 (0x770 = 1904, left=30 right=30)
-        { "FinePix S5200",   CAM_S5200,   SENSOR_SUPERCCD_HR,  6.0000f,   1904,    0, 0x4000,  64, 30, 30,  0,  0, false, false, false },
-        { "FinePix S5600",   CAM_S5600,   SENSOR_SUPERCCD_HR,  6.0000f,   1904,    0, 0x4000,  64, 30, 30,  0,  0, false, false, false },
-        // S5000 (0x5c0 = 1472, left=24 right=24 top=2 bottom=2)
-        { "FinePix S5000",   CAM_S5000,   SENSOR_SUPERCCD_HR,  6.5000f,   1472,    0, 0x4000,  64, 24, 24,  2,  2, false, false, false },
-        // S5100 / S5500 (0x900 = 2304, Bayer, left=1 right=1 top=6)
-        { "FinePix S5100",   CAM_S5100,   SENSOR_BAYER,        6.4912f,   2304,    0, 0x4000,  64,  1,  1,  6,  0, false, false, false },
-        { "FinePix S5500",   CAM_S5500,   SENSOR_BAYER,        6.4912f,   2304,    0, 0x4000,  64,  1,  1,  6,  0, false, false, false },
-        // F700 / F710 / S20Pro (SuperCCD SR, 0x5c0 x 0x43c = 1472 x 1084, left=16 right=16, row-interleaved SR!)
-        { "FinePix F700",    CAM_F700,    SENSOR_SUPERCCD_SR,  4.5000f,   1472, 1084, 0x4000,  64, 16, 16,  0,  0, false, false, true  },
-        { "FinePix F710",    CAM_F710,    SENSOR_SUPERCCD_SR,  4.5000f,   1472, 1084, 0x4000,  64, 16, 16,  0,  0, false, false, true  },
-        { "FinePix S20Pro",  CAM_S20PRO,  SENSOR_SUPERCCD_SR,  4.5000f,   1472, 1084, 0x4000,  64, 16, 16,  0,  0, false, false, true  },
-        // S2Pro (SuperCCD HR, 0x890 x 0x5c0 = 2192 x 1472, 12-bit, left=24 right=24 top=16 bottom=16, interleaved)
-        { "FinePixS2Pro",    CAM_S2PRO,   SENSOR_SUPERCCD_HR,  1.5000f,   2192, 1472, 0x1000,  64, 24, 24, 16, 16, true,  false, false },
-        // S3Pro / S5Pro (SuperCCD SR, 0x880 x 0x5a4 = 2176 x 1444, left=16 right=18 top=2 bottom=2, frame-seq interleaved!)
-        { "FinePix S3Pro",   CAM_S3PRO,   SENSOR_SUPERCCD_SR,  1.5000f,   2176, 1444, 0x4000,  64, 16, 18,  2,  2, true,  true,  false },
-        { "FinePix S5Pro",   CAM_S5PRO,   SENSOR_SUPERCCD_SR,  1.5000f,   2176, 1444, 0x4000, 220, 16, 18,  2,  2, true,  true,  false },
-        { "S5Pro",           CAM_S5PRO,   SENSOR_SUPERCCD_SR,  1.5000f,   2176, 1444, 0x4000, 220, 16, 18,  2,  2, true,  true,  false },
-        { "S5 Pro",          CAM_S5PRO,   SENSOR_SUPERCCD_SR,  1.5000f,   2176, 1444, 0x4000, 220, 16, 18,  2,  2, true,  true,  false },
-        { "S3Pro",           CAM_S3PRO,   SENSOR_SUPERCCD_SR,  1.5000f,   2176, 1444, 0x4000,  64, 16, 18,  2,  2, true,  true,  false },
-        // S100FS (SuperCCD HR, 0xaf0 = 2800, left=32 right=32)
-        { "FinePix S100FS",  CAM_S100FS,  SENSOR_SUPERCCD_HR,  3.940887f, 2800,    0, 0x4000,  64, 32, 32,  0,  0, false, false, false },
-        // S200EXR (SuperCCD EXR, 0xb40 = 2880, left=30 right=30 top=1 bottom=1)
-        { "FinePix S200EXR", CAM_S200EXR, SENSOR_SUPERCCD_EXR, 4.295775f, 2880,    0, 0x4000, 256, 30, 30,  1,  1, false, false, false },
-    };
-
-    m_cameraModel      = CAM_UNKNOWN;
-    m_sensorType       = SENSOR_SUPERCCD_HR;
-    m_cameraName       = pszModel ? pszModel : "Unknown";
+// Camera profiles & optical-black margins for Fujifilm FinePix S3 Pro / S5 Pro SuperCCD SR
+void RawEngine::DetectCameraModel(const char* pszModel, const char* idCode) {
+    m_cameraModel = CAM_UNKNOWN;
+    m_cameraName  = pszModel ? pszModel : "Unknown";
     while (!m_cameraName.empty() && m_cameraName.back() == ' ') m_cameraName.pop_back();
     m_rawWidth = m_rawHeight = 0;
     m_leftMargin = m_rightMargin = m_topMargin = m_bottomMargin = 0;
-    m_interleaved = false;
-    m_srFrameSeq = false;
-    m_srRowInterleaved = false;
     m_sensorMaxVal = 0x4000;
     m_defaultBlack = 64;
 
-    for (const auto& c : kCameras) {
-        if (pszModel && std::strstr(pszModel, c.name) != nullptr) {
-            m_cameraModel      = c.model;
-            m_sensorType       = c.sensor;
-            m_cropFactor       = c.cropFactor;
-            m_rawWidth         = c.width;
-            m_sensorMaxVal     = c.maxVal;
-            m_defaultBlack     = c.blackLvl;
-            m_leftMargin       = c.leftSkip;
-            m_rightMargin      = c.rightSkip;
-            m_topMargin        = c.topSkip;
-            m_bottomMargin     = c.bottomSkip;
-            m_interleaved      = c.forceInterleaved;
-            m_srFrameSeq       = c.srFrameSeq;
-            m_srRowInterleaved = c.srRowInterleaved;
-            if (c.fixedHeight > 0) {
-                m_rawHeight = c.fixedHeight;
-            } else if (c.sensor == SENSOR_BAYER) {
-                m_rawHeight = static_cast<int>(cfaLen / (static_cast<uint32_t>(c.width) * 2u));
-            } else if (c.srRowInterleaved) {
-                m_rawHeight = static_cast<int>(cfaLen / (static_cast<uint32_t>(c.width) * 8u));
-            } else {
-                m_rawHeight = static_cast<int>(cfaLen / (static_cast<uint32_t>(c.width) * 4u));
-            }
-            return;
-        }
+    bool isS5 = (pszModel && (std::strstr(pszModel, "S5Pro") != nullptr ||
+                              std::strstr(pszModel, "S5 Pro") != nullptr)) ||
+                (idCode && (std::strcmp(idCode, "2101") == 0 ||
+                            std::strcmp(idCode, "2103") == 0));
+    bool isS3 = !isS5 && ((pszModel && (std::strstr(pszModel, "S3Pro") != nullptr ||
+                                        std::strstr(pszModel, "S3 Pro") != nullptr)) ||
+                          (idCode && (std::strcmp(idCode, "2001") == 0 ||
+                                      std::strcmp(idCode, "2002") == 0)));
+
+    if (isS5 || isS3) {
+        m_cameraModel  = isS5 ? CAM_S5PRO : CAM_S3PRO;
+        m_rawWidth     = 2176;
+        m_rawHeight    = 1444;
+        m_leftMargin   = 16;
+        m_rightMargin  = 18;
+        m_topMargin    = 2;
+        m_bottomMargin = 2;
+        m_sensorMaxVal = 0x4000;
+        m_defaultBlack = isS5 ? 220 : 64;
     }
 }
 
-// RAF CFA metadata parser
+// RAF CFA metadata parser (WB presets 0x2000..0x2FF0)
 void RawEngine::ParseRafMetadata(const uint8_t* meta, size_t metaLen) {
-    m_tag0100W = m_tag0100H = 0;
     for (int i = 0; i < 12; ++i) {
         m_rafWB[i][0] = m_rafWB[i][1] = m_rafWB[i][2] = 1.0f;
         m_hasRafWB[i] = false;
@@ -298,19 +225,7 @@ void RawEngine::ParseRafMetadata(const uint8_t* meta, size_t metaLen) {
         pos += 4;
         if (pos + len > metaLen) break;
 
-        if (tag == 0x0100 && len >= 4) {
-            m_tag0100H = ReadU16BE(meta + pos);
-            m_tag0100W = ReadU16BE(meta + pos + 2);
-            // Interleaved layout when tag0100W == 2 * m_rawWidth
-            if (m_rawWidth > 0 && m_tag0100W == m_rawWidth * 2) {
-                m_interleaved = true;
-            }
-        } else if (tag == 0x0130 && len >= 1) {
-            // Fuji layout tag: 0x00 = standard Bayer/X-Trans, non-zero (e.g. 0x0C) = SuperCCD
-            if (m_cameraModel == CAM_UNKNOWN && meta[pos] == 0) {
-                m_sensorType = SENSOR_BAYER;
-            }
-        } else if (tag >= 0x2000 && tag <= 0x2FF0 && len >= 8) {
+        if (tag >= 0x2000 && tag <= 0x2FF0 && len >= 8) {
             // RAF WB table word layout:
             //   word[0] = G1, word[1] = R, word[2] = G2, word[3] = B  (big-endian)
             //   Gains relative to G: R_gain = R / G, G_gain = 1.0, B_gain = B / G
@@ -340,7 +255,7 @@ void RawEngine::ParseRafMetadata(const uint8_t* meta, size_t metaLen) {
         }
         pos += len;
     }
-    // Fallback: if tag 0x2FF0 wasn't present, use Daylight (slot 1) or Auto (slot 7) for slot 0
+    // Fallback: if tag 0x2FF0 wasn't present, use Auto (slot 7) or Daylight (slot 1) for slot 0
     if (!m_hasRafWB[0]) {
         int src = m_hasRafWB[7] ? 7 : (m_hasRafWB[1] ? 1 : -1);
         if (src >= 0) {
@@ -350,69 +265,6 @@ void RawEngine::ParseRafMetadata(const uint8_t* meta, size_t metaLen) {
             m_hasRafWB[0] = true;
         }
     }
-}
-
-// Parse optional TIFF CFA container header inside cfaOffset (used by newer Fuji RAFs)
-bool RawEngine::ParseTiffCfaHeader(const uint8_t* cfa, size_t cfaLen,
-                                   uint32_t& outDataOff, uint32_t& outDataLen,
-                                   int& outW, int& outH, int& outBps, int& outBlack) {
-    if (cfaLen < 16) return false;
-    bool be = false;
-    if (cfa[0] == 'I' && cfa[1] == 'I' && cfa[2] == 42 && cfa[3] == 0) be = false;
-    else if (cfa[0] == 'M' && cfa[1] == 'M' && cfa[2] == 0 && cfa[3] == 42) be = true;
-    else return false;
-
-    auto r16 = [&](size_t o) { return be ? ReadU16BE(cfa + o) : ReadU16LE(cfa + o); };
-    auto r32 = [&](size_t o) { return be ? ReadU32BE(cfa + o) : ReadU32LE(cfa + o); };
-
-    outDataOff = 0;
-    outDataLen = 0;
-    outW = outH = 0;
-    outBps = 14;
-    outBlack = 0;
-
-    auto parseIfd = [&](uint32_t off, auto& self) -> void {
-        if (static_cast<size_t>(off) + 2 > cfaLen) return;
-        uint16_t cnt = r16(off);
-        size_t p = off + 2;
-        for (uint16_t i = 0; i < cnt && p + 12 <= cfaLen; ++i, p += 12) {
-            uint16_t tag  = r16(p);
-            uint16_t type = r16(p + 2);
-            uint32_t n    = r32(p + 4);
-            uint32_t v    = r32(p + 8);
-            uint32_t v16  = (type == 3 && be) ? (v >> 16) : (type == 3 ? (v & 0xFFFFu) : v);
-
-            if (tag == 0xF000) {
-                self(v, self); // Fuji RAW SubIFD
-            } else if (tag == 0xF001 || tag == 0x0100) {
-                outW = static_cast<int>(v16);
-            } else if (tag == 0xF002 || tag == 0x0101) {
-                outH = static_cast<int>(v16);
-            } else if (tag == 0xF003 || tag == 0x0102) {
-                outBps = static_cast<int>(v16);
-            } else if (tag == 0xF007 || tag == 0x0111) {
-                outDataOff = v;
-            } else if (tag == 0xF008 || tag == 0x0117) {
-                outDataLen = v;
-            } else if (tag == 0xF00A && n >= 1 && static_cast<size_t>(v) + 4 <= cfaLen) {
-                outBlack = static_cast<int>(r32(v));
-            } else if (tag == 0xF00E && n >= 3 && static_cast<size_t>(v) + 12 <= cfaLen) {
-                uint32_t g = r32(v + 0);
-                uint32_t r = r32(v + 4);
-                uint32_t b = r32(v + 8);
-                if (g > 0 && r > 0 && b > 0 && !m_hasRafWB[0]) {
-                    m_rafWB[0][0] = std::clamp(static_cast<float>(r) / static_cast<float>(g), 0.3f, 4.5f);
-                    m_rafWB[0][1] = 1.0f;
-                    m_rafWB[0][2] = std::clamp(static_cast<float>(b) / static_cast<float>(g), 0.3f, 4.5f);
-                    m_hasRafWB[0] = true;
-                }
-            }
-        }
-    };
-
-    uint32_t ifd0 = r32(4);
-    parseIfd(ifd0, parseIfd);
-    return (outDataOff > 0 && outDataOff < cfaLen && outW > 0 && outH > 0);
 }
 
 bool RawEngine::LoadRawFile(const std::string& path, std::string* errOut) {
@@ -452,7 +304,7 @@ bool RawEngine::LoadRawFile(const std::string& path, std::string* errOut) {
     uint32_t cfaOff  = Swap32(hdr->cfaOffset);
     uint32_t cfaLen  = Swap32(hdr->cfaLength);
 
-    // Optional second CFA directory entry at RAF header 0x80/0x84 (used by S5Pro/S3Pro for R-frame!)
+    // Optional second CFA directory entry at RAF header 0x80/0x84 (R-frame)
     uint32_t cfa2Off = (buf.size() >= 0x88) ? ReadU32BE(buf.data() + 0x80) : 0;
     uint32_t cfa2Len = (buf.size() >= 0x88) ? ReadU32BE(buf.data() + 0x84) : 0;
 
@@ -467,89 +319,41 @@ bool RawEngine::LoadRawFile(const std::string& path, std::string* errOut) {
 
     char modelBuf[33] = {};
     std::memcpy(modelBuf, hdr->cameraName, 32);
-    char idCodeDbg[5] = {};
-    std::memcpy(idCodeDbg, buf.data() + 0x18, 4);
+    char idCode[5] = {};
+    std::memcpy(idCode, buf.data() + 0x18, 4);
     {
         char hbuf[256];
         std::snprintf(hbuf, sizeof(hbuf),
                       "RAF Header: id='%s' file=%zu cfaOff=%u cfaLen=%u cfa2Off=%u cfa2Len=%u\n",
-                      idCodeDbg, buf.size(), cfaOff, cfaLen, cfa2Off, cfa2Len);
+                      idCode, buf.size(), cfaOff, cfaLen, cfa2Off, cfa2Len);
         m_diagInfo = hbuf;
     }
-    DetectCameraModel(modelBuf, cfaLen);
+    DetectCameraModel(modelBuf, idCode);
 
     if (static_cast<size_t>(jpegOff) + jpegLen <= buf.size()) {
         m_exif.ParseFromBuffer(buf.data() + jpegOff, jpegLen);
         if (m_cameraModel == CAM_UNKNOWN && !m_exif.model.empty()) {
-            DetectCameraModel(m_exif.model.c_str(), cfaLen);
+            DetectCameraModel(m_exif.model.c_str(), idCode);
         }
     }
+    if (m_cameraModel == CAM_UNKNOWN) {
+        if (errOut) {
+            *errOut = "Unsupported camera model (only Fujifilm FinePix S3 Pro / S5 Pro .RAF files are supported): " + m_cameraName;
+        }
+        return false;
+    }
+
     if (static_cast<size_t>(metaOff) + metaLen <= buf.size()) {
         ParseRafMetadata(buf.data() + metaOff, metaLen);
     }
 
-    // S3Pro / S5Pro DR-mode header tag at offset 0x18..0x1b:
-    //   "2001" = S3Pro Wide DR, "2002" = S3Pro Std, "2101" = S5Pro Wide DR, "2103" = S5Pro Std
+    // S5Pro 100% DR mode ("2101" with single frame): synthesize R = S >> 4
     bool synthRFromS = false;
-    if (m_cameraModel == CAM_S5PRO || m_cameraModel == CAM_S3PRO) {
-        char idCode[5] = {};
-        std::memcpy(idCode, buf.data() + 0x18, 4);
-        if (std::strcmp(idCode, "2101") == 0 && cfa2Len == 0) {
-            // Check if file really only has 1 frame (S5Pro 100% DR): synthesize R = S >> 4
-            size_t singleBytes = static_cast<size_t>(m_rawWidth) * static_cast<size_t>(m_rawHeight) * 4;
-            if (availFromCfa < singleBytes * 2) {
-                synthRFromS = true;
-            }
+    if (std::strcmp(idCode, "2101") == 0 && cfa2Len == 0) {
+        size_t singleBytes = static_cast<size_t>(m_rawWidth) * static_cast<size_t>(m_rawHeight) * 4;
+        if (availFromCfa < singleBytes * 2) {
+            synthRFromS = true;
         }
-    }
-
-    const uint8_t* cfaPtr = buf.data() + cfaOff;
-    size_t cfaSize = cfaLen;
-
-    // Case 1: Modern Fuji RAF with TIFF CFA sub-header at cfaOffset ("II*\0" or "MM\0*")
-    uint32_t subOff = 0, subLen = 0;
-    int tW = 0, tH = 0, tBps = 14, tBlack = 0;
-    if (ParseTiffCfaHeader(cfaPtr, cfaSize, subOff, subLen, tW, tH, tBps, tBlack)) {
-        const uint8_t* rawPtr = cfaPtr + subOff;
-        size_t rawBytes = (subLen > 0 && subOff + subLen <= cfaSize) ? subLen : (cfaSize - subOff);
-        m_rawWidth = tW;
-        m_rawHeight = tH;
-        m_sensorType = SENSOR_BAYER;
-        m_filePath = path;
-        if (!UnpackAndDemosaicBayer(rawPtr, rawBytes, tW, tH, tBps, tBlack)) {
-            if (errOut) *errOut = "Unsupported compressed or packed TIFF-CFA RAW format.";
-            return false;
-        }
-        DevelopPreview();
-        return true;
-    }
-
-    // Case 2: Classic Fujifilm RAF (no TIFF sub-header at cfaOffset)
-    if (m_rawWidth <= 0 || m_rawHeight <= 0) {
-        if (m_tag0100W > 0 && m_tag0100H > 0) {
-            size_t totalWords = cfaSize / 2;
-            if (m_sensorType != SENSOR_BAYER && m_tag0100W > m_tag0100H * 2) {
-                m_rawWidth = m_tag0100W / 2;
-                m_rawHeight = m_tag0100H;
-                m_interleaved = true;
-            } else if (m_sensorType != SENSOR_BAYER && m_tag0100H > m_tag0100W) {
-                m_rawWidth = m_tag0100W;
-                m_rawHeight = m_tag0100H / 2;
-                m_interleaved = false;
-            } else if (totalWords == static_cast<size_t>(m_tag0100W) * m_tag0100H) {
-                m_rawWidth = m_tag0100W;
-                m_rawHeight = m_tag0100H;
-                m_sensorType = SENSOR_BAYER;
-            } else {
-                m_rawWidth = m_tag0100W;
-                m_rawHeight = static_cast<int>(cfaSize / (static_cast<size_t>(m_rawWidth) * 4));
-            }
-        }
-    }
-
-    if (m_rawWidth <= 0 || m_rawHeight <= 0) {
-        if (errOut) *errOut = "Unable to determine RAW sensor dimensions for: " + m_cameraName;
-        return false;
     }
 
     // Locate optional explicit second CFA frame (R-frame) if RAF header 0x80/0x84 points inside file
@@ -561,19 +365,10 @@ bool RawEngine::LoadRawFile(const std::string& path, std::string* errOut) {
     }
 
     m_filePath = path;
-    bool ok = false;
-    if (m_sensorType == SENSOR_BAYER) {
-        int bps = (m_sensorMaxVal <= 4096) ? 12 : 14;
-        ok = UnpackAndDemosaicBayer(cfaPtr, cfaSize, m_rawWidth, m_rawHeight, bps, m_defaultBlack);
-    } else {
-        // IMPORTANT: Pass availFromCfa (full remaining file bytes, NOT just cfaLen!) so dual-frame SR
-        // files (like S5Pro where hdr->cfaLength may be only 12.5MB while the R-frame follows immediately)
-        // can read both the S-frame and the R-frame!
-        ok = UnpackAndDemosaicSuperCCD(cfaPtr, availFromCfa, rawRPtr, rawRBytes, synthRFromS);
-    }
-
-    if (!ok) {
-        if (errOut) *errOut = "Failed to unpack sensor data (file size mismatch).";
+    // Pass availFromCfa (full remaining file bytes, NOT just hdr->cfaLength!) because S5Pro RAFs
+    // frequently store only the 12.5MB S-frame size in hdr->cfaLength while the R-frame follows immediately.
+    if (!UnpackAndDemosaicSR(buf.data() + cfaOff, availFromCfa, rawRPtr, rawRBytes, synthRFromS)) {
+        if (errOut) *errOut = "Failed to unpack S3 Pro / S5 Pro sensor data (file size mismatch).";
         return false;
     }
 
@@ -582,52 +377,41 @@ bool RawEngine::LoadRawFile(const std::string& path, std::string* errOut) {
 }
 
 // ---------------------------------------------------------------------------
-// SuperCCD HR / SR / EXR Unpacking & G-Guided Demosaicing
-//   activeW = strideW - leftSkip - rightSkip, activeH = totalH - topSkip - bottomSkip
-//   S3Pro/S5Pro: frame-sequential interleaved (S frame then R frame)
-//   F700/F710/S20Pro: row-interleaved SR (S_RB, R_RB, S_G, R_G per row)
-//   Single-frame interleaved: 2*strideW u16 per row
-//   Single-frame row-pair: R/B row then G row
+// FinePix S3 Pro / S5 Pro SuperCCD SR Unpacking & G-Guided Demosaicing
+//   Full sensor stride: 2176 x 1444, margins: L=16, R=18, T=2, B=2 -> active 2142 x 1440
+//   Layout: frame-sequential interleaved 16-bit LE (R/B, G) S-frame followed by R-frame
 // ---------------------------------------------------------------------------
-bool RawEngine::UnpackAndDemosaicSuperCCD(const uint8_t* raw, size_t rawLen,
-                                          const uint8_t* rawRPtr, size_t rawRBytes,
-                                          bool synthRFromS) {
+bool RawEngine::UnpackAndDemosaicSR(const uint8_t* raw, size_t rawLen,
+                                    const uint8_t* rawRPtr, size_t rawRBytes,
+                                    bool synthRFromS) {
     Notify("Loading", 20);
-    const int strideW = m_rawWidth;
-    int totalH        = m_rawHeight;
+    const int strideW    = m_rawWidth;
+    const int totalH     = m_rawHeight;
+    const int leftSkip   = m_leftMargin;
+    const int rightSkip  = m_rightMargin;
+    const int topSkip    = m_topMargin;
+    const int bottomSkip = m_bottomMargin;
     if (strideW <= 0 || totalH <= 0) return false;
-
-    const int leftSkip   = std::max(0, m_leftMargin);
-    const int rightSkip  = std::max(0, m_rightMargin);
-    const int topSkip    = std::max(0, m_topMargin);
-    const int bottomSkip = std::max(0, m_bottomMargin);
 
     const size_t singleFrameBytes = static_cast<size_t>(strideW) * static_cast<size_t>(totalH) * 4;
     const int W = strideW - leftSkip - rightSkip;
-    int H       = totalH  - topSkip  - bottomSkip;
-    if (W < 8 || H < 8) return false;
+    const int H = totalH  - topSkip  - bottomSkip;
+    if (W < 8 || H < 8 || rawLen < singleFrameBytes) return false;
 
     // R-frame may omit trailing bottomSkip rows (only topSkip + H rows required)
     const size_t minRFrameBytes = static_cast<size_t>(strideW) * static_cast<size_t>(topSkip + H) * 4;
     const bool hasExplicitR     = (rawRPtr != nullptr && rawRBytes >= minRFrameBytes);
-    const bool hasAdjacentR     = (m_sensorType == SENSOR_SUPERCCD_SR &&
-                                   rawLen >= singleFrameBytes + minRFrameBytes);
-    bool hasSR = hasExplicitR || hasAdjacentR || synthRFromS;
-
-    if (!hasSR && rawLen < singleFrameBytes) {
-        totalH = static_cast<int>(rawLen / (static_cast<size_t>(strideW) * 4));
-        H = totalH - topSkip - bottomSkip;
-        if (H < 8) return false;
-    }
+    const bool hasAdjacentR     = (rawLen >= singleFrameBytes + minRFrameBytes);
+    const bool hasSR            = hasExplicitR || hasAdjacentR || synthRFromS;
 
     {
         char dbuf[256];
         std::snprintf(dbuf, sizeof(dbuf),
                       "RAF Debug: model='%s' stride=%dx%d margins=(L%d,R%d,T%d,B%d) active=%dx%d "
-                      "avail=%zu single=%zu sr=(exp:%d adj:%d syn:%d) interleaved=%d\n",
+                      "avail=%zu single=%zu sr=(exp:%d adj:%d syn:%d)\n",
                       m_cameraName.c_str(), strideW, totalH, leftSkip, rightSkip, topSkip, bottomSkip,
                       W, H, rawLen, singleFrameBytes, hasExplicitR ? 1 : 0, hasAdjacentR ? 1 : 0,
-                      synthRFromS ? 1 : 0, m_interleaved ? 1 : 0);
+                      synthRFromS ? 1 : 0);
         m_diagInfo += dbuf;
     }
 
@@ -638,132 +422,52 @@ bool RawEngine::UnpackAndDemosaicSuperCCD(const uint8_t* raw, size_t rawLen,
 
     uint16_t minS = 65535, maxS = 0;
     uint16_t minR = 65535, maxR = 0;
-
     uint64_t borderSumS = 0, borderCntS = 0;
     uint64_t borderSumR = 0, borderCntR = 0;
 
-    auto unpackFrame = [&](const uint8_t* framePtr, bool interleaved,
-                           std::vector<uint16_t>& dst, uint16_t& fMin, uint16_t& fMax,
-                           uint64_t& bSum, uint64_t& bCnt) {
+    auto unpackInterleavedFrame = [&](const uint8_t* framePtr, std::vector<uint16_t>& dst,
+                                      uint16_t& fMin, uint16_t& fMax,
+                                      uint64_t& bSum, uint64_t& bCnt) {
         const size_t rowBytes = static_cast<size_t>(strideW) * 4;
-        const size_t subRowBytes = static_cast<size_t>(strideW) * 2;
         uint16_t lMin = fMin, lMax = fMax;
         uint16_t* dstBase = dst.data();
-        if (interleaved) {
-            for (int y = 0; y < H; ++y) {
-                const uint8_t* rowPtr = framePtr + static_cast<size_t>(y + topSkip) * rowBytes;
-                if (leftSkip >= 4) {
-                    for (int bx = 2; bx < leftSkip - 2; ++bx) {
-                        bSum += ReadU16LE(rowPtr + bx * 4);
-                        bCnt++;
-                    }
-                }
-                const uint8_t* p = rowPtr + static_cast<size_t>(leftSkip) * 4;
-                uint16_t* d = dstBase + static_cast<size_t>(y) * W * 3;
-                for (int x = 0; x < W; ++x, p += 4, d += 3) {
-                    uint16_t rbVal = ReadU16LE(p);
-                    uint16_t gVal  = ReadU16LE(p + 2);
-                    d[0] = rbVal;
-                    d[1] = gVal;
-                    d[2] = rbVal;
-                    if (rbVal < lMin) lMin = rbVal;
-                    if (rbVal > lMax) lMax = rbVal;
-                    if (gVal < lMin)  lMin = gVal;
-                    if (gVal > lMax)  lMax = gVal;
+        for (int y = 0; y < H; ++y) {
+            const uint8_t* rowPtr = framePtr + static_cast<size_t>(y + topSkip) * rowBytes;
+            if (leftSkip >= 4) {
+                for (int bx = 2; bx < leftSkip - 2; ++bx) {
+                    bSum += ReadU16LE(rowPtr + bx * 4);
+                    bCnt++;
                 }
             }
-        } else {
-            for (int y = 0; y < H; ++y) {
-                const uint8_t* rowPtr = framePtr + static_cast<size_t>(y + topSkip) * rowBytes;
-                if (leftSkip >= 4) {
-                    for (int bx = 2; bx < leftSkip - 2; ++bx) {
-                        bSum += ReadU16LE(rowPtr + bx * 2);
-                        bCnt++;
-                    }
-                }
-                const uint8_t* pRB = rowPtr + static_cast<size_t>(leftSkip) * 2;
-                const uint8_t* pG  = rowPtr + subRowBytes + static_cast<size_t>(leftSkip) * 2;
-                uint16_t* d = dstBase + static_cast<size_t>(y) * W * 3;
-                for (int x = 0; x < W; ++x, pRB += 2, pG += 2, d += 3) {
-                    uint16_t rbVal = ReadU16LE(pRB);
-                    uint16_t gVal  = ReadU16LE(pG);
-                    d[0] = rbVal;
-                    d[1] = gVal;
-                    d[2] = rbVal;
-                    if (rbVal < lMin) lMin = rbVal;
-                    if (rbVal > lMax) lMax = rbVal;
-                    if (gVal < lMin)  lMin = gVal;
-                    if (gVal > lMax)  lMax = gVal;
-                }
+            const uint8_t* p = rowPtr + static_cast<size_t>(leftSkip) * 4;
+            uint16_t* d = dstBase + static_cast<size_t>(y) * W * 3;
+            for (int x = 0; x < W; ++x, p += 4, d += 3) {
+                uint16_t rbVal = ReadU16LE(p);
+                uint16_t gVal  = ReadU16LE(p + 2);
+                d[0] = rbVal;
+                d[1] = gVal;
+                d[2] = rbVal;
+                if (rbVal < lMin) lMin = rbVal;
+                if (rbVal > lMax) lMax = rbVal;
+                if (gVal < lMin)  lMin = gVal;
+                if (gVal > lMax)  lMax = gVal;
             }
         }
         fMin = lMin;
         fMax = lMax;
     };
 
-    if (hasAdjacentR && m_srRowInterleaved) {
-        const size_t rowBytes = static_cast<size_t>(strideW) * 8;
-        const size_t subRow   = static_cast<size_t>(strideW) * 2;
-        uint16_t* dstS = m_linearRgb16.data();
-        uint16_t* dstR = m_linearRgb16R.data();
-        for (int y = 0; y < H; ++y) {
-            const uint8_t* base = raw + static_cast<size_t>(y + topSkip) * rowBytes;
-            const uint8_t* pSRB = base + 0 * subRow;
-            const uint8_t* pRRB = base + 1 * subRow;
-            const uint8_t* pSG  = base + 2 * subRow;
-            const uint8_t* pRG  = base + 3 * subRow;
-            if (leftSkip >= 4) {
-                for (int bx = 2; bx < leftSkip - 2; ++bx) {
-                    borderSumS += ReadU16LE(pSRB + bx * 2); borderCntS++;
-                    borderSumR += ReadU16LE(pRRB + bx * 2); borderCntR++;
-                }
-            }
-            pSRB += static_cast<size_t>(leftSkip) * 2;
-            pRRB += static_cast<size_t>(leftSkip) * 2;
-            pSG  += static_cast<size_t>(leftSkip) * 2;
-            pRG  += static_cast<size_t>(leftSkip) * 2;
-            uint16_t* dS = dstS + static_cast<size_t>(y) * W * 3;
-            uint16_t* dR = dstR + static_cast<size_t>(y) * W * 3;
-            for (int x = 0; x < W; ++x, pSRB += 2, pRRB += 2, pSG += 2, pRG += 2, dS += 3, dR += 3) {
-                uint16_t sRB = ReadU16LE(pSRB);
-                uint16_t sG  = ReadU16LE(pSG);
-                uint16_t rRB = ReadU16LE(pRRB);
-                uint16_t rG  = ReadU16LE(pRG);
-                dS[0] = sRB; dS[1] = sG; dS[2] = sRB;
-                dR[0] = rRB; dR[1] = rG; dR[2] = rRB;
-                if (sRB < minS) minS = sRB;
-                if (sRB > maxS) maxS = sRB;
-                if (sG  < minS) minS = sG;
-                if (sG  > maxS) maxS = sG;
-                if (rRB < minR) minR = rRB;
-                if (rRB > maxR) maxR = rRB;
-                if (rG  < minR) minR = rG;
-                if (rG  > maxR) maxR = rG;
-            }
-        }
-    } else if (m_srFrameSeq) {
-        // S3Pro / S5Pro:
-        // Interleaved S-frame, followed by interleaved R-frame (either at explicit cfa2Off,
-        // immediately after S-frame at raw + singleFrameBytes, or synthesized R = S >> 4 for 100% DR S5Pro)
-        unpackFrame(raw, true, m_linearRgb16, minS, maxS, borderSumS, borderCntS);
-        if (hasExplicitR) {
-            unpackFrame(rawRPtr, true, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
-        } else if (hasAdjacentR) {
-            unpackFrame(raw + singleFrameBytes, true, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
-        } else if (synthRFromS) {
-            for (size_t i = 0; i < m_linearRgb16.size(); ++i) {
-                uint16_t v = static_cast<uint16_t>(m_linearRgb16[i] >> 4);
-                m_linearRgb16R[i] = v;
-                minR = std::min(minR, v);
-                maxR = std::max(maxR, v);
-            }
-        }
-    } else {
-        unpackFrame(raw, m_interleaved, m_linearRgb16, minS, maxS, borderSumS, borderCntS);
-        if (hasExplicitR) {
-            unpackFrame(rawRPtr, m_interleaved, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
-        } else if (hasAdjacentR) {
-            unpackFrame(raw + singleFrameBytes, m_interleaved, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
+    unpackInterleavedFrame(raw, m_linearRgb16, minS, maxS, borderSumS, borderCntS);
+    if (hasExplicitR) {
+        unpackInterleavedFrame(rawRPtr, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
+    } else if (hasAdjacentR) {
+        unpackInterleavedFrame(raw + singleFrameBytes, m_linearRgb16R, minR, maxR, borderSumR, borderCntR);
+    } else if (synthRFromS) {
+        for (size_t i = 0; i < m_linearRgb16.size(); ++i) {
+            uint16_t v = static_cast<uint16_t>(m_linearRgb16[i] >> 4);
+            m_linearRgb16R[i] = v;
+            if (v < minR) minR = v;
+            if (v > maxR) maxR = v;
         }
     }
 
@@ -873,111 +577,9 @@ void RawEngine::InterpolateSuperCCDFrame(std::vector<uint16_t>& rgb, int w, int 
     });
 }
 
-// Standard 2D Bayer CFA unpacking & demosaicing (S5100/S5500 and modern TIFF-CFA Fuji RAFs)
-bool RawEngine::UnpackAndDemosaicBayer(const uint8_t* raw, size_t rawLen,
-                                       int w, int h, int bps, int black) {
-    Notify("Loading", 20);
-    const size_t npix = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<uint16_t> cfa(npix, 0);
-
-    if (rawLen >= npix * 2) {
-        // 16-bit unpacked (little-endian)
-        for (size_t i = 0; i < npix; ++i) {
-            cfa[i] = ReadU16LE(raw + i * 2);
-        }
-    } else if (bps == 14 && rawLen >= (npix * 14) / 8) {
-        // 14-bit tightly packed (4 pixels = 7 bytes, LSB-first)
-        size_t bi = 0;
-        for (size_t i = 0; i + 3 < npix && bi + 6 < rawLen; i += 4, bi += 7) {
-            uint64_t v = 0;
-            for (int k = 0; k < 7; ++k) v |= static_cast<uint64_t>(raw[bi + k]) << (k * 8);
-            cfa[i + 0] = static_cast<uint16_t>((v >>  0) & 0x3FFF);
-            cfa[i + 1] = static_cast<uint16_t>((v >> 14) & 0x3FFF);
-            cfa[i + 2] = static_cast<uint16_t>((v >> 28) & 0x3FFF);
-            cfa[i + 3] = static_cast<uint16_t>((v >> 42) & 0x3FFF);
-        }
-    } else if (bps == 12 && rawLen >= (npix * 12) / 8) {
-        // 12-bit tightly packed (2 pixels = 3 bytes)
-        size_t bi = 0;
-        for (size_t i = 0; i + 1 < npix && bi + 2 < rawLen; i += 2, bi += 3) {
-            cfa[i + 0] = static_cast<uint16_t>((raw[bi] << 4) | (raw[bi + 1] >> 4));
-            cfa[i + 1] = static_cast<uint16_t>(((raw[bi + 1] & 0x0F) << 8) | raw[bi + 2]);
-        }
-    } else {
-        return false;
-    }
-
-    uint16_t minV = 65535, maxV = 0;
-    for (uint16_t v : cfa) {
-        if (v < minV) minV = v;
-        if (v > maxV) maxV = v;
-    }
-    uint16_t whiteMax = (maxV > 16383) ? 65535 : ((maxV > 4095) ? 16383 : 4095);
-    uint16_t blk = (black > 0 && black < whiteMax / 2) ? static_cast<uint16_t>(black)
-                                                       : ((minV < whiteMax / 4) ? minV : 0);
-    float scale = (whiteMax > blk) ? (65535.0f / static_cast<float>(whiteMax - blk)) : 1.0f;
-    uint16_t normLut[65536];
-    for (int i = 0; i < 65536; ++i) {
-        int s = (i <= blk) ? 0 : static_cast<int>((i - blk) * scale + 0.5f);
-        normLut[i] = static_cast<uint16_t>(s >= 65535 ? 65535 : s);
-    }
-    for (auto& v : cfa) v = normLut[v];
-
-    Notify("Interpolate", 50);
-    m_imgWidth = w;
-    m_imgHeight = h;
-    m_linearRgb16.resize(npix * 3);
-    m_linearRgb16R.clear();
-
-    const uint16_t* cfaPtr = cfa.data();
-    uint16_t* dstPtr = m_linearRgb16.data();
-    auto S = [&](int x, int y) -> int {
-        x = std::clamp(x, 0, w - 1);
-        y = std::clamp(y, 0, h - 1);
-        return static_cast<int>(cfaPtr[static_cast<size_t>(y) * w + x]);
-    };
-
-    RunParallelRows(h, npix, [&](int /*tid*/, int yStart, int yEnd) {
-        for (int y = yStart; y < yEnd; ++y) {
-            uint16_t* dstRow = dstPtr + static_cast<size_t>(y) * w * 3;
-            const bool isBorderY = (y == 0 || y == h - 1);
-            const uint16_t* rowU = cfaPtr + static_cast<size_t>(std::max(0, y - 1)) * w;
-            const uint16_t* rowC = cfaPtr + static_cast<size_t>(y) * w;
-            const uint16_t* rowD = cfaPtr + static_cast<size_t>(std::min(h - 1, y + 1)) * w;
-            const int yPar = (y & 1) << 1;
-            for (int x = 0; x < w; ++x) {
-                int c, hAvg, vAvg, dAvg;
-                if (isBorderY || x == 0 || x == w - 1) {
-                    c = S(x, y);
-                    hAvg = (S(x - 1, y) + S(x + 1, y)) >> 1;
-                    vAvg = (S(x, y - 1) + S(x, y + 1)) >> 1;
-                    dAvg = (S(x - 1, y - 1) + S(x + 1, y - 1) + S(x - 1, y + 1) + S(x + 1, y + 1)) >> 2;
-                } else {
-                    c = rowC[x];
-                    hAvg = (rowC[x - 1] + rowC[x + 1]) >> 1;
-                    vAvg = (rowU[x] + rowD[x]) >> 1;
-                    dAvg = (rowU[x - 1] + rowU[x + 1] + rowD[x - 1] + rowD[x + 1]) >> 2;
-                }
-                int r = 0, g = 0, b = 0;
-                switch (yPar | (x & 1)) {
-                    case 0: r = c; g = (hAvg + vAvg) >> 1; b = dAvg; break;
-                    case 1: r = hAvg; g = c; b = vAvg; break;
-                    case 2: r = vAvg; g = c; b = hAvg; break;
-                    case 3: r = dAvg; g = (hAvg + vAvg) >> 1; b = c; break;
-                }
-                dstRow[x * 3 + 0] = static_cast<uint16_t>(r);
-                dstRow[x * 3 + 1] = static_cast<uint16_t>(g);
-                dstRow[x * 3 + 2] = static_cast<uint16_t>(b);
-            }
-        }
-    });
-    return true;
-}
-
 void RawEngine::LoadSyntheticTestImage(int width, int height) {
-    m_cameraModel = CAM_S7000;
-    m_sensorType  = SENSOR_SUPERCCD_SR;
-    m_cameraName  = "FinePix S7000 (Synthetic Test RAW)";
+    m_cameraModel = CAM_S5PRO;
+    m_cameraName  = "FinePix S5Pro (Synthetic Test RAW)";
     m_filePath    = "synthetic_test.raf";
     m_rawWidth    = width;
     m_rawHeight   = height;
@@ -1369,8 +971,7 @@ void RawEngine::ExtractDevelopedRGB16(std::vector<uint16_t>& outRgb, int& outW, 
 
     float wr, wg, wb;
     ComputeWBMultipliers(wr, wg, wb);
-    const bool hasSR = (m_sensorType == SENSOR_SUPERCCD_SR &&
-                        m_linearRgb16R.size() == m_linearRgb16.size());
+    const bool hasSR = (m_linearRgb16R.size() == m_linearRgb16.size());
     const int srMode = hasSR ? params.typeSR : SR_S_ONLY;
     const bool doSat = (std::fabs(params.saturation - 1.0f) > 0.001f);
 
@@ -1414,8 +1015,7 @@ void RawEngine::DevelopPreview() {
 
     float wr, wg, wb;
     ComputeWBMultipliers(wr, wg, wb);
-    const bool hasSR = (m_sensorType == SENSOR_SUPERCCD_SR &&
-                        m_linearRgb16R.size() == m_linearRgb16.size());
+    const bool hasSR = (m_linearRgb16R.size() == m_linearRgb16.size());
     const int srMode = hasSR ? params.typeSR : SR_S_ONLY;
     const bool doSat = (std::fabs(params.saturation - 1.0f) > 0.001f);
 

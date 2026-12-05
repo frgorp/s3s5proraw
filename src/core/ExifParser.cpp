@@ -12,7 +12,7 @@ namespace s3s5proraw {
 static const char* kDefaultDigestExif =
     "Model|DateTime|ExposureBiasValue|ExposureTime|FNumber|ExposureProgram|"
     "ISOSpeedRatings|MeteringMode|FocalLength|White Balance|Focus mode|"
-    "Picture Mode|Flash Mode|Lens|EXR mode|D-RANGE VALUE|D-RANGE|D-RANGE Mode||";
+    "Picture Mode|Flash Mode|Lens|D-RANGE VALUE|D-RANGE|D-RANGE Mode||";
 
 static const char* kExposureProgramChars = " MPASshpl";
 
@@ -351,7 +351,6 @@ std::string ExifParser::FormatFujiMakerTag(uint16_t tag, uint16_t type, uint32_t
     case 0x1021: return Fmt("Focus mode:%s", val ? "manual" : "auto");
     case 0x1030: return Fmt("SlowSync:%s", val ? "On" : "Off");
     case 0x1031: return Fmt("Picture Mode:%u", val);
-    case 0x1034: return Fmt("EXR mode:%s", val == 0 ? "Auto" : "Manual");
     case 0x1100: return Fmt("ContTake/Bracket:%u", val);
     case 0x1101: return Fmt("ContTakeNo.:%u", val);
     case 0x1210: return Fmt("FinePixColor:%s", val == 0x10 ? "CHROME" : "STD");
