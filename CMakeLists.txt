@@ -40,9 +40,14 @@ endif()
 add_executable(s3s5proraw WIN32 ${S3S5PRORAW_GUI_SOURCES})
 target_link_libraries(s3s5proraw PRIVATE s3s5proraw_core fltk::fltk fltk::images)
 
+# Headless CLI executable (links only s3s5proraw_core — no FLTK GUI dependency)
+add_executable(s3s5proraw-cli src/cli/s3s5proraw_cli.cpp)
+target_link_libraries(s3s5proraw-cli PRIVATE s3s5proraw_core)
+
 if(MINGW)
     # Fully self-contained Windows x64 .exe (no libgcc/libstdc++/winpthread DLLs required)
     target_link_options(s3s5proraw PRIVATE -static -static-libgcc -static-libstdc++ -mwindows)
+    target_link_options(s3s5proraw-cli PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
 # Headless verification test (Linux / native host)
