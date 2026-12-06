@@ -53,5 +53,8 @@ cmake --build build-win64 -j
 ```
 Produces standalone `build-win64/s3s5proraw.exe` (GUI) and `build-win64/s3s5proraw-cli.exe` (CLI) with zero external DLL dependencies.
 
+## AI Assistance Disclaimer
+Portions of this codebase, documentation, and test suite were generated, ported, and optimized with the assistance of AI coding tools. While verified against automated unit tests and real FinePix S3 Pro / S5 Pro `.RAF` workflows, please review the source code and test thoroughly on backups of your files before relying on it.
+
 ## License
 See [LICENSE](LICENSE).
